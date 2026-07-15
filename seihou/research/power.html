@@ -1,0 +1,219 @@
+<head>
+    <link rel="stylesheet" href="../../skydrift/research/research.css">
+</head>
+<body>
+<p>Go back to : <a href="index.html">Seihou Shuusou Gyoku research homepage</a></p>
+<h1>Seihou Shuusou Gyoku - Power</h1>
+
+<p>
+    Vivit current power is tracked in a variable called <code>Viv.exp</code>.
+    This variable is initiated at 0 and can go up to 255.
+    The power level as displayed in the weapon select screen is equal to <code>Viv.exp</code> divided by 32 (takes the quotient).
+</p>
+
+<p>
+    Damage dealt is added to the progress tracking value <code>Viv.exp2</code>.
+    When reaching certain threshholds, <code>Viv.exp2</code> resets back to 0, but <code>Viv.exp</code> is increased by 1.
+    It is worth noting that it exceeding the threshhold by 1 or 9999 still get a reset to 0.
+    For each power level, this needs to be repeated 32 times (31 at level 1).
+</p>
+
+<p>Each power level makes rises the damage necessary in order to trigger <code>Viv.exp2</code> resets&nbsp;:</p>
+
+<table>
+    <thead>
+        <tr>
+            <th>Power level</th>
+            <th>Damage required for <code>Viv.exp2</code> reset</th>
+            <th>Total damage required to level up</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <th>0</th>
+            <th>3</th>
+            <th>93</th>
+        </tr>
+        <tr>
+            <th>1</th>
+            <th>11</th>
+            <th>352</th>
+        </tr>
+        <tr>
+            <th>2</th>
+            <th>31</th>
+            <th>992</th>
+        </tr>
+        <tr>
+            <th>3</th>
+            <th>81</th>
+            <th>2&nbsp;592</th>
+        </tr>
+        <tr>
+            <th>4</th>
+            <th>121</th>
+            <th>3&nbsp;872</th>
+        </tr>
+        <tr>
+            <th>5</th>
+            <th>141</th>
+            <th>4&nbsp;512</th>
+        </tr>
+        <tr>
+            <th>6</th>
+            <th>161</th>
+            <th>5&nbsp;152</th>
+        </tr>
+        <tr>
+            <th>6</th>
+            <th>181</th>
+            <th>5&nbsp;792</th>
+        </tr>
+    </tbody>
+</table>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From MAID.h
+inline void PowerUp(uint8_t damage)
+{
+	// Add an amount equal to the damage. //
+	Viv.exp2 += damage;
+
+	// Viv.exp(8bit+1bit) ooo oooooo //
+	switch((Cast::up<uint16_t>(Viv.exp) + 1) >> 5) {
+		case(0):	if(Viv.exp2>5-3)		Viv.exp++,	Viv.exp2=0;	return;
+		case(1):	if(Viv.exp2>25-15)		Viv.exp++,	Viv.exp2=0;	return;
+		case(2):	if(Viv.exp2>50-20)		Viv.exp++,	Viv.exp2=0;	return;
+		case(3):	if(Viv.exp2>80)		Viv.exp++,	Viv.exp2=0;	return;
+		case(4):	if(Viv.exp2>120)	Viv.exp++,	Viv.exp2=0;	return;
+		case(5):	if(Viv.exp2>140)	Viv.exp++,	Viv.exp2=0;	return;
+		case(6):	if(Viv.exp2>160)	Viv.exp++,	Viv.exp2=0;	return;
+		case(7):	if(Viv.exp2>180)	Viv.exp++,	Viv.exp2=0;	return;
+		case(8):	return;		// At full power-up
+	}
+}
+</code></pre>
+</details>
+
+<h2>Scenarios granting power</h2>
+
+<p>Basically&nbsp;:</p>
+
+<ul>
+    <li>Hitting an ennemy (boss included) without killing it grants the damage dealt to it</li>
+    <li>
+        Killing an ennemy (boss included) grants the remaining HP it had
+        (so if it had 5 HP and Vivit dealt 20 damage, it only increases <code>Viv.exp2</code> by 5)
+    </li>
+</ul>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From ENEMY.CPP
+bool EnemyDamageApply(ENEMY_DATA& e, int damage)
+{
+	// [...]
+	if(e.hp <= damage) {
+		// [...]
+		PowerUp(static_cast<uint8_t>(e.hp)); // [power up] パワーアップ
+		e.hp    = 0;
+		// [...]
+	} else {
+		// [...]
+		PowerUp(damage); // [Powering up here, too.] ここでもパワーアップ
+		// [...]
+	}
+	// [...]
+}
+
+// From BOSS.CPP
+// SnakyDelete() has a commented call of PowerUp(), but it is called
+// by this function, so the stage 3 midboss (I assume)
+// still grants the damage amount
+bool BossDamageApply(BOSS_DATA& b, ENEMY_DATA& e, int damage)
+{
+	// [...]
+	if(e.hp <= damage) { // Boss death handling (to be changed later!!)
+		SnakyDelete(&b);
+		// [...]
+		PowerUp(Cast::down<uint8_t>(e.hp));
+		e.hp    = 0;
+		// [...]
+	} else {
+		// [...]
+		PowerUp(damage);
+		// [...]
+	}
+	// [...]
+}
+</code></pre>
+</details>
+
+
+<!-- MAIDTAMA
+Following the funciton calls, we trace back to enemy_damage (1 to 4) to get the damage value :
+* enemy_damage4(1) is called in SetWideBomb, so Wide bombs deals 1 damege
+* enemy_damage3(ox, oy, d) is called in SetLaserBomb, so Wide bombs deals damege eaquals to d
+* enemy_damage2(Viv.opx+(SBOPT_DX<<6),Viv.opy,Viv.lay_grp/3+1) is called in MaidTamaMove
+if Viv.weapon is 2, so Lasers from laser type deals Viv.lay_grp/3+1
+It's called once for each laser
+Laser damage varies depending on when it activated
+Laser duration depends on the wurrent level power
+* enemy_damage(t->x,t->y,TogeDamage[t->c]) is called in MaidTamaMove
+if t->c == TID_HOMING_BOMB_B, so this is the Homing Bomb
+and if if(t->effect==TE_NONE), so regulart shot I guess ?
+Basically, it calls for the weapond damge
+
+// From MAIDTAMA.H
+#define TDM_WIDE_MAIN		6		// [Wide main shot damage] ワイド・メインショットのダメージ
+#define TDM_WIDE_SUB		4		// [Wide sub-shot damage] ワイド・サブショットのダメージ
+#define TDM_HOMING_MAIN		6		// [Homing main shot damage] ホーミング・メインショットのダメージ
+#define TDM_HOMING_SUB		7		// [Homing sub-shot damage] ホーミング・サブショットのダメージ
+#define TDM_LASER_MAIN		2		// [Laser main shot damage] レーザー・メインショットのダメージ
+#define TDM_LASER_SUB		5		// [Laser sub-shot damage] レーザー・サブショットのダメージ
+// From MAIDTAMA.CPP
+constexpr uint8_t TogeDamage[(4 * 2) + 2] = {
+	// MainWeapon		// SubWeapon
+	TDM_WIDE_MAIN,		TDM_WIDE_SUB,		// TYPE_A(WIDE)
+	TDM_HOMING_MAIN,	TDM_HOMING_SUB,		// TYPE_B(HOMING)
+	TDM_LASER_MAIN,		TDM_LASER_SUB,		// TYPE_C
+	1,					1					// [For homing bombs] ホーミングボム用
+};
+void MaidTamaSet(void)
+{
+    // [...]
+	// [If equipped with a laser] レーザーを装備している場合 //
+	if(Viv.weapon == 2  &&  Viv.lay_time){
+		Viv.lay_time--;
+		if(Viv.lay_time<64)				Viv.lay_grp = 0;
+		else if(Viv.lay_time<64+50)		Viv.lay_grp = 1;
+		else if(Viv.lay_time<64+100)	Viv.lay_grp = 2;
+		else if(Viv.lay_time<64+150)	Viv.lay_grp = 3;
+		else							Viv.lay_grp = 4;
+		//Viv.lay_grp = (Viv.lay_time+63)>>6;
+	}
+}
+static void SetT_C1(void)
+{
+    // [...]
+	MLaserSet(64+50);
+}
+static void SetT_C3(void)
+{
+    // [...]
+	MLaserSet(64+100);
+}
+static void SetT_C5(void)
+{
+    // [...]
+	MLaserSet(64+150);
+}
+    static void SetT_C8(void)
+{
+    // [...]
+	MLaserSet(64+200);
+}
+-->

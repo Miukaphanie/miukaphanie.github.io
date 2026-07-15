@@ -1,0 +1,581 @@
+<head>
+    <link rel="stylesheet" href="../../skydrift/research/research.css">
+</head>
+<body>
+<p>Go back to : <a href="index.html">Seihou Shuusou Gyoku research homepage</a></p>
+<h1>Seihou Shuusou Gyoku - Rank</h1>
+
+<p>
+    Rank influences&nbsp;: 1. the number of projectiles, 2. the projectiles speed.
+    It is tracked with the global variable <code>PlayRank</code> (type <code>tagPlayRankInfo</code>) that defines a property for each parameter it influences&nbsp;:
+</p>
+
+<ol>
+    <li><code>PlayRank.GameLevel</code> for number of projectiles&nbsp;: takes 4 values (<i>Easy</i>, <i>Normal</i>, <i>Hard</i>, <i>Lunatic</i>)</li>
+    <li><code>PlayRank.Rank</code> for the projectiles speed&nbsp;: an integer</li>
+</ol>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From PRankCtrl.h
+///// [Structure] /////
+typedef struct tagPlayRankInfo{
+	uint8_t	GameLevel;	// Changes in difficulty involving the number of directions
+	int		Rank;			// Value related to the change in projectile speed
+} PlayRankInfo;
+
+///// Global variable /////
+extern PlayRankInfo		PlayRank;
+</code></pre>
+</details>
+
+<h2 id="tldr">Too long ; don't read</h2>
+
+<p>
+    The difficulty chosen in the config menu sets the boundary for the rank variation, both for the projectiles speeds and their number.
+</p>
+<p>
+    When the current projectiles speed value reaches certain threshholds, the number of projectiles also changes.
+    The number of projectiles can only change to the adjacents states (Easy can be <i>Easy</i> and <i>Normal</i>, Normal can be <i>Easy</i>, <i>Normal</i> and <i>Hard</i>).
+    The game always starts with a projectiles speed at half it's maximum possible value, high enough to match the difficulty from config.
+</p>
+<p>
+    Projectiles speed can only be lowered by&nbsp;:
+</p>
+<ul>
+    <li>Losing a life&nbsp;: lose ~42% of the maximum possible value (62.5% in Hard mode)</li>
+    <li>Using a bomb&nbsp;: lose ~8% of the maximum possible value (12% in Hard mode)</li>
+</ul>
+<p>
+    Projectiles speed is raised by&nbsp;:
+</p>
+<ul>
+    <li>Picking up score item points, based on the height where they are collected</li>
+    <li>Evading bullets for the first time</li>
+    <li>Evading homing lasers & infinite-range lasers</li>
+    <li>Evading short lasers & reflective lasers for the first time (worth 3 times more than the other evading ones)</li>
+    <li>Playing, every 64 frames raises it a bit</li>
+</ul>
+
+
+<h2 id="difficulty-from-config">Difficulty from config</h2>
+
+<p><code>PlayRank.Rank</code> extremes values and <code>PlayRank.GameLevel</code> change depending on difficulty.</p>
+
+<p>In <code>WeaponSelectInit()</code>, which I assume is when you confirm the weapon you want to pick, global variable <code>GameLevel</code> takes the value of the difficulty set in the config menu.</p>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From GAMEMAIN.CPP
+bool WeaponSelectInit(bool ExStg)
+{
+    // [...]
+    GameLevel = (ExStg ? EXTRA_LEVEL : ConfigDat.GameLevel.v);
+    // [...]
+	PlayRankReset();
+    // [...]
+}
+</code></pre>
+</details>
+
+<h2 id="rank-reset">Rank reset</h2>
+
+<p><code>PlayRankReset()</code> sets the <code>PlayRank.Rank</code> based on <code>GameLevel</code> (difficulty from config)&nbsp;:</p>
+
+<ul>
+    <li><i>Easy</i>&nbsp;: 3&nbsp;072 (12x256)</li>
+    <li><i>Normal</i>&nbsp;: 7&nbsp;168 (28x256)</li>
+    <li><i>Hard</i>&nbsp;: 10&nbsp;240 (40x256)</li>
+    <li><i>Lunatic</i>&nbsp;: 13&nbsp;312 (52x256)</li>
+</ul>
+
+<p>This function is only called on the initiation of either the demo, replay or a run (<code>WeaponSelectInit()</code>, seen above).</p>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From PRankCtrl.cpp
+// Reset the play rank based on the current difficulty level.
+void PlayRankReset(void)
+{
+	PlayRank.GameLevel = GameLevel;
+
+	switch(GameLevel) {
+		case(GAME_EASY):		PlayRank.Rank = 12*256;		break;
+		case(GAME_NORMAL):		PlayRank.Rank = 28*256;		break;
+		case(GAME_HARD):		PlayRank.Rank = 40*256;		break;
+		case(GAME_LUNATIC):		PlayRank.Rank = 52*256;		break;
+		//case(GAME_EXTRA):		break;
+	}
+}
+</code></pre>
+</details>
+
+<h2 id="rank-reset">Rank update</h2>
+
+<p>
+    A single function <code>PlayRankAdd()</code> updates the rank once it is set.
+    It does 3 things&nbsp;:
+</p>
+
+<ul>
+    <li>Update the <code>PlayRank.Rank</code> value</li>
+    <li>Make sure <code>PlayRank.Rank</code> does not exceed or drop below certain values</li>
+    <li>Update <code>PlayRank.GameLevel</code> depending on <code>PlayRank.Rank</code> current value</li>
+</ul>
+
+<h3 id="playrank-rank-update"><code>PlayRank.Rank</code> update</h3>
+
+<p>
+    <code>PlayRankAdd()</code> takes as argument an integer.
+    If the player is not playing the Extra Stage, simply adds this integer to <code>PlayRank.Rank</code>.
+    When playing the Extra Stage, <i>I don't care right now, hihi</i>
+</p>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From PRankCtrl.cpp
+// Adjust the play rank within the acceptable difficulty range.
+void PlayRankAdd(int n)
+{
+	// Adjust the difficulty level //
+	if(GameStage == GRAPH_ID_EXSTAGE){
+		if(n > 0) {
+			PlayRank.Rank += (std::max)(+1, (n /  4));
+		} else if(n < 0) {
+			PlayRank.Rank += (std::min)(-1, (n / 10));
+		}
+	}
+	else{
+		PlayRank.Rank += n;
+	}
+    // [...]
+}
+</code></pre>
+</details>
+
+<h3 id="limiting-playrank-rank">Limiting <code>PlayRank.Rank</code></h3>
+
+<p>Depending on <code>GameLevel</code> (difficulty from config), <code>PlayRankAdd()</code> limits <code>PlayRank.Rank</code> by setting its value to a fixed value if it goes too low or too high.</p>
+
+<table>
+    <thead>
+        <tr>
+            <th><code>GameLevel</code></th>
+            <th>Lower limit</th>
+            <th>Upper limit</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <th><i>Easy</i></th>
+            <td>0</td>
+            <td>6&nbsp;144 (24x256)</td>
+        </tr>
+        <tr>
+            <th><i>Normal</i></th>
+            <td>4&nbsp;096 (16x256)</td>
+            <td>10&nbsp;240 (40x256)</td>
+        </tr>
+        <tr>
+            <th><i>Hard</i></th>
+            <td>8&nbsp;192 (32x256)</td>
+            <td>12&nbsp;288 (48x256)</td>
+        </tr>
+        <tr>
+            <th><i>Lunatic</i></th>
+            <td>10&nbsp;240 (40x256)</td>
+            <td>16&nbsp;384 (64x256)</td>
+        </tr>
+    </tbody>
+</table>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From PRankCtrl.cpp
+// Adjust the play rank within the acceptable difficulty range.
+void PlayRankAdd(int n)
+{
+    // [...]
+	// This branching is basically based on the configuration value. //
+	switch(GameLevel) {
+		case(GAME_EASY):
+			if     (PlayRank.Rank < 0)      PlayRank.Rank = 0;
+			else if(PlayRank.Rank > 24*256) PlayRank.Rank = 24*256;
+            // [...]
+		break;
+
+		case(GAME_NORMAL):
+			if     (PlayRank.Rank < 16*256) PlayRank.Rank = 16*256;
+			else if(PlayRank.Rank > 40*256) PlayRank.Rank = 40*256;
+            // [...]
+		break;
+
+		case(GAME_HARD):
+			if     (PlayRank.Rank < 32*256) PlayRank.Rank = 32*256;
+			else if(PlayRank.Rank > 48*256) PlayRank.Rank = 48*256;
+            // [...]
+		break;
+
+		case(GAME_LUNATIC):
+			if     (PlayRank.Rank < 40*256) PlayRank.Rank = 40*256;
+			else if(PlayRank.Rank > 64*256) PlayRank.Rank = 64*256;
+            // [...]
+		break;
+
+		//case(GAME_EXTRA):
+		//break;
+	}
+}
+</code></pre>
+</details>
+
+<h3 id="updating-playrank-gamelevel">Updating <code>PlayRank.GameLevel</code></h3>
+
+<p>Depending on <code>GameLevel</code> (difficulty from config) and the current value of <code>PlayRank.Rank</code>, <code>PlayRankAdd()</code> changes the value of <code>PlayRank.GameLevel</code>.</p>
+
+<table>
+    <thead>
+        <tr>
+            <th><code>GameLevel</code></th>
+            <th>Lower value</th>
+            <th>Middle value</th>
+            <th>Upper value</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <th><i>Easy</i></th>
+            <td>0 to 5&nbsp;119 (20x256 - 1)&nbsp;: <i>Easy</i></td>
+            <td>Ø</td>
+            <td>5&nbsp;120 (20x256) to 6&nbsp;144 (24x256)&nbsp;: <i>Normal</td>
+        </tr>
+        <tr>
+            <th><i>Normal</i></th>
+            <td>4&nbsp;096 (16x256) to 5&nbsp;119 (20x256 - 1)&nbsp;: <i>Easy</i></td>
+            <td>5&nbsp;120 (20x256) to 9&nbsp;215 (36x256 - 1)&nbsp;: <i>Normal</i></td>
+            <td>9&nbsp;216 (36x256) to 10&nbsp;240 (40x256)&nbsp;: <i>Hard</i></td>
+        </tr>
+        <tr>
+            <th><i>Hard</i></th>
+            <td>8&nbsp;192 (32x256) to 9&nbsp;215 (36x256 - 1)&nbsp;: <i>Normal</i></td>
+            <td>9&nbsp;216 (36x256) to 11&nbsp;263 (44x256 - 1)&nbsp;: <i>Hard</i></td>
+            <td>11&nbsp;264 (44x256) to 12&nbsp;288 (48x256)&nbsp;: <i>Lunatic</i></td>
+        </tr>
+        <tr>
+            <th><i>Lunatic</i></th>
+            <td>10&nbsp;240 (40x256) to 11&nbsp;263 (44x256 - 1)&nbsp;: <i>Hard</i></td>
+            <td>Ø</td>
+            <td>11&nbsp;264 (44x256 - 1) to 16&nbsp;384 (64x256)&nbsp;: <i>Lunatic</td>
+        </tr>
+    </tbody>
+</table>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From PRankCtrl.cpp
+// Adjust the play rank within the acceptable difficulty range.
+void PlayRankAdd(int n)
+{
+    // [...]
+	// This branching is basically based on the configuration value. //
+	switch(GameLevel) {
+		case(GAME_EASY):
+            // [...]
+			if(PlayRank.Rank < 20*256) PlayRank.GameLevel = GAME_EASY;
+			else                       PlayRank.GameLevel = GAME_NORMAL;
+		break;
+
+		case(GAME_NORMAL):
+            // [...]
+			if     (PlayRank.Rank < 20*256) PlayRank.GameLevel = GAME_EASY;
+			else if(PlayRank.Rank < 36*256) PlayRank.GameLevel = GAME_NORMAL;
+			else                            PlayRank.GameLevel = GAME_HARD;
+		break;
+
+		case(GAME_HARD):
+            // [...]
+			if     (PlayRank.Rank < 36*256) PlayRank.GameLevel = GAME_NORMAL;
+			else if(PlayRank.Rank < 44*256) PlayRank.GameLevel = GAME_HARD;
+			else                            PlayRank.GameLevel = GAME_LUNATIC;
+		break;
+
+		case(GAME_LUNATIC):
+            // [...]
+			if(PlayRank.Rank < 44*256) PlayRank.GameLevel = GAME_HARD;
+			else                       PlayRank.GameLevel = GAME_LUNATIC;
+		break;
+
+		//case(GAME_EXTRA):
+		//break;
+	}
+}
+</code></pre>
+</details>
+
+<h2 id="scenarios-updating-rank">Scenarios updating rank</h2>
+
+<p>Rank updates in 5 different scenarios.</p>
+
+<h3 id="losing-a-life">Losing a life</h3>
+
+<p>When losing a life, lose 2&nbsp;560 (10x256) <code>PlayRank.Rank</code>.</p>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From MAID.CPP
+extern void MaidDead(void)
+{
+    // [...]
+	PlayRankAdd(-2560);
+    // [↓ this shows losing a life, not using a continue]
+    if(Viv.left){
+		// If there are remaining lives //
+		Viv.left -= 1;
+	}
+    // [...]
+}
+</code></pre>
+</details>
+
+<!-- Comment on MaidDead = lose a life, not a continue -->
+<h3 id="casting-a-bomb">Casting a bomb</h3>
+
+<p>When casting a bomb, lose 500 (a bit less than 2x256) <code>PlayRank.Rank</code>.</p>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From MAIDTAMA.CPP
+// Fire!! //
+void MaidTamaSet(void)
+{
+	// This function checks the previous firing state (Viv_St); if firing is possible, //
+	// it fires; otherwise, it simply returns. //
+	// Note: The function used to set the bullet is compatible with the one in TAMA.cpp. //
+
+	// [...]
+
+	// If the conditions for activating the Bomb are met, it activates! //
+	if(
+		// [Condition]
+	) {
+    	// [...]
+		Viv.bomb--;
+		PlayRankAdd(-500);					// [Difficulty reduced] 難易度ダウン
+	}
+	// [...]
+}
+</code></pre>
+</details>
+
+
+<h3 id="picking-up-score-item-points">Picking up score item points</h3>
+
+<p>
+    When picking up score item points, <code>PlayRank.Rank</code> increases based on Vivit height on the screen divided by 1024.
+    Vivit box has an height of 40&nbsp;256 units, which means an item point can probably add up to 39 to <code>PlayRank.Rank</code>.
+</p>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From ITEM.CPP
+// Move the item //
+void ItemMove(void)
+{
+	// [...]
+	for(i=0;i<ItemNow;i++){
+		// [...]
+		if(HITCHK(ip->x,Viv.x,ITEM_HITX) && HITCHK(ip->y,Viv.y,ITEM_HITY)){
+			switch(ip->type){
+				case(ITEM_SCORE):
+					// [...]
+					PlayRankAdd((SY_MAX-Viv.y)>>10);
+					// [...]
+					}
+				break;
+                // [...]
+			}
+			ip->type = ITEM_DELETE;
+		}
+
+		// [...]
+	}
+	// [...]
+}
+
+// This is to track SY_MAX
+// FROM GIAN.h
+constexpr WINDOW_COORD Y_MAX = (GRP_RES.h - 1);
+// [...]
+#define GY_MAX		(Y_MAX * 64)			// Maximum Y-coordinate value in game coordinates
+// [...]
+#define SY_WID		(64*10)						// Cactus Y-width?
+// [...]
+#define SY_MAX		(GY_MAX - SY_WID)			// Maximum Y-coordinate of the cactus
+// From constants.h
+// The game's native resolution.
+constexpr WINDOW_SIZE GRP_RES      = { 640, 480 };
+</code></pre>
+</details>
+
+<h3 id="evading">Evading</h3>
+
+<p>
+    When evading a projecile or laser, the function <code>evade_addEx()</code> is called.
+    There are different cases that set the base value of the augmentation, which then multiplied by 4&nbsp;:
+</p>
+
+<ul>
+    <li>
+        Evading non lasers, handled by <code>TamaEvadeAdd()</code> (in <code>TAMA.H</code>)&nbsp;:
+        <ul>
+            <li>If the bullet already was evaded, base value is 0, so <code>PlayRank.Rank</code> does not change</li>
+            <li>If the bullet was not evaded, base value is 1, so <code>PlayRank.Rank</code> increases by 4</li>
+        </ul>
+    </li>
+    <li>
+        Evading lasers, handled by <code>evade_add()</code> (in <code>MAID.CPP</code>)&nbsp;:
+        <ul>
+            <li>Homing lasers, handled by <code>HLaserMove()</code> (in <code>HOMINGL.CPP</code>)&nbsp;: base value is 1, so <code>PlayRank.Rank</code> increases by 4</li>
+            <li>Infinite-range lasers, handled by <code>_LLaserHitCheck()</code> (in <code>LLASER.CPP</code>)&nbsp;: base value is 1, so <code>PlayRank.Rank</code> increases by 4</li>
+            <li>
+                Other lasers (short & reflective), handled by <code>laser_hitchk()</code> (in <code>LASER.CPP</code>)&nbsp;:
+                <ul>
+                    <li>If the laser was already evaded, base value is 0, so <code>PlayRank.Rank</code> does not change</li>
+                    <li>If the laser was not evaded, base value is 3, so <code>PlayRank.Rank</code> increases by 12</li>
+                </ul>
+        </ul>
+    </li>
+</ul>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From MAID.CPP
+// Trigger an effect and increase the gauge at the specified coordinates. //
+extern void evade_addEx(int x, int y, uint8_t n)
+{
+    // [...]
+	PlayRankAdd(n<<2);
+    // [...]
+}
+
+// Increase the graze gauge (visual effects centered on the maid). //
+extern void evade_add(uint8_t n)
+{
+	evade_addEx(Viv.x,Viv.y,n);
+}
+
+// From TAMA.H
+inline void TamaEvadeAdd(TAMA_DATA *t)
+{
+	if(t->flag&TF_EVADE) evade_addEx(t->x,t->y,0);
+	else{
+		t->flag |= TF_EVADE;
+		evade_addEx(t->x,t->y,TAMA_EVADE);
+	}
+}
+
+// From HOMINGL.CPP
+// Activate the homing laser. //
+void HLaserMove(void)
+{
+    // [...]
+
+	// Move to the next frame. //
+	for(hl = ActiveHL.Next; hl != nullptr; hl = hl->Next) {
+        // [...]
+		auto ev_flag = false;
+		for(j=0; j<HLASER_LEN*HLASER_SECTION; j++){
+            // [...]
+			// Graze detection //
+			if(HITCHK(x,Viv.x,HOMINGL_WIDTH+15*64) && HITCHK(y,Viv.y,HOMINGL_WIDTH+15*64)){
+				ev_flag = true;
+			}
+            // [...]
+		}
+		if(ev_flag) evade_add(1);
+	}
+    // [...]
+}
+
+// From LLASER.CPP
+static void _LLaserHitCheck(const LLASER_DATA *lp)
+{
+    // [...]
+	if(length>0 && width<=(lp->w+64*15)){
+		evade_add(LLASER_EVADE);
+	}
+    // [...]
+}
+
+// From LASER.CPP
+static void laser_hitchk(LASER_DATA *lp)
+{
+    // [...]
+	switch(lp->type){
+		case(LS_SHORT):case(LS_REF):
+            // [...]
+            if(length>0 && length<=(lp->l) && w1<=(lp->w)){
+				MaidDead();
+			}
+			else if(length>0 && length<=(lp->l) && w1<=(lp->w+LASER_EVADE_WIDTH)){
+				if(lp->evade) evade_add(0);
+				else{
+					lp->evade = 0xff;
+					evade_add(SLASER_EVADE);
+				}
+			}
+		break;
+
+        // [...]
+	}
+}
+</code></pre>
+</details>
+
+<h3 id="time">Time</h3>
+
+<p>
+    The function in charge of the background scrolling <code>ScrollMove()</code> (comment in <code>SCROLL.CPP</code> is&nbsp;: "Move the background (by one frame)") calls the function <code>enemy_set()</code>.
+    This function does a lot of stuff, but more importantly increases by 1 <code>GameCount</code>, which I think tracks the elapsed frames, and then checks if <code>GameCount</code> is a multiple of 64.
+    If it is&nbsp;:
+</p>
+
+<ul>
+    <li>On the extra stage, increases <code>PlayRank.Rank</code> by 1</li>
+    <li>
+        Otherwise, increases <code>PlayRank.Rank</code> by 1 + <code>GameStage</code> (stage number) divided by 3 (takes the quotient)&nbsp;:
+        <ol>
+            <li>Stage 1 & 2&nbsp;: increases by 1</li>
+            <li>Stage 3, 4 & 5&nbsp;: increases by 2</li>
+            <li>Stage 6&nbsp;: increases by 3</li>
+        </ol>
+    </li>
+</ul>
+
+<details>
+  <summary>Clic here to show code</summary>
+<pre><code>
+// From SCROLL.CPP
+static void enemy_set(void)
+{
+    // [...]
+    GameCount++;
+
+	if((GameCount&0x3f)==0){
+		if(GameStage == GRAPH_ID_EXSTAGE) PlayRankAdd(1);
+		else                              PlayRankAdd(1+GameStage/3);
+	}
+}
+</code></pre>
+</details>
+</body>
